@@ -169,6 +169,12 @@ jobs:
           p.write_text(new_s)
           PY
 
+          # 3) Build rmnet_perf directly into kernel image (/vendor is EROFS read-only)
+          if ! grep -q '^CONFIG_RMNET_PERF=y$' arch/arm64/configs/vendor/xiaomi/raphael.config; then
+            printf '\n# Built-in RmNet Perf accelerator\nCONFIG_RMNET_PERF=y\n' >> arch/arm64/configs/vendor/xiaomi/raphael.config
+            echo "[+] Enabled built-in CONFIG_RMNET_PERF=y in raphael.config"
+          fi
+
           echo "[+] Verifying dtc:"; ls -la /usr/bin/dtc; /usr/bin/dtc --version || true
           echo "[+] Verifying kernel git head:"
           git log -1 --oneline || true
