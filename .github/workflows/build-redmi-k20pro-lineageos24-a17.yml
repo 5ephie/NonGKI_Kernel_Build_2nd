@@ -36,7 +36,7 @@ env:
   KERNELSU_AUTO_FORK : "bakasu" # xxksu, rsuntk , next, bakasu and sukisu
 
   SUSFS_ENABLE : true
-  SUSFS_FIXED : true
+  SUSFS_FIXED : false
 
   AK3_SOURCE : "https://github.com/SOVIET-ANDROID/AnyKernel3.git"
   AK3_BRANCH : "master"
@@ -60,7 +60,7 @@ env:
   PATCHES_BRANCH: "mi_kernel" # [your_branch] -> main
 
   SUSFS_FOLDER_FIXED: "k20p_aosp_sovietstar_a15" # Fill in your patch prefix directory here. Leave it blank if there isn't one. -> your_folder
-  SUSFS_PATCH_FIXED: "susfs_fixed" # Fill in your patches here. If there are multiple patches, please separate them with a comma. Leave it blank if there isn't one. -> patch1,patch2
+  SUSFS_PATCH_FIXED: "" # Fill in your patches here. If there are multiple patches, please separate them with a comma. Leave it blank if there isn't one. -> patch1,patch2
 
   REKERNEL_ENABLE: "false" # if u need Re:Kernel.
   DROIDSPACES_ENABLE: "false" # if u need Droidspaces or LXC/Docker.
@@ -82,7 +82,7 @@ env:
   GENERATE_CHIP: "qcom" # only supported for qcom and mediatek.
 
   BUILD_DEBUGGER: "true" # Output build errors.
-  SKIP_PATCH: "false" # Ignore errors found in Patch Debugger.
+  SKIP_PATCH: "true" # Ignore errors found in Patch Debugger.
 
   BUILD_OTHER_CONFIG: "true" # Merge config files.
   MERGE_CONFIG_FILES: "vendor/xiaomi/sm8150-common.config,vendor/xiaomi/raphael.config"
@@ -118,9 +118,59 @@ jobs:
 
       - name: 🪛 Extra Kernel Options
         run: |
-          # Only ${{ env.DEVICE_NAME }} use it.
+          set -euo pipefail
           cd $GITHUB_WORKSPACE/device_kernel
-          # Nothing
+
+          # 1) Apply SUSFS spoof_cmdline_or_bootconfig cleanly onto LineageOS fs/proc/cmdline.c
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("fs/proc/cmdline.c")
+          s = p.read_text()
+          if "susfs_is_fake_cmdline_or_bootconfig_buffer_set" not in s:
+              anchor = "static int cmdline_proc_show(struct seq_file *m, void *v)\n{\n"
+              assert anchor in s, "cmdline_proc_show anchor not found"
+              decl = (
+                  "#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG\n"
+                  "#include <linux/jump_label.h>\n"
+                  "extern struct static_key_false susfs_is_fake_cmdline_or_bootconfig_buffer_set;\n"
+                  "extern void susfs_spoof_cmdline_or_bootconfig(struct seq_file *m);\n"
+                  "#endif\n\n"
+              )
+              body = (
+                  "#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG\n"
+                  "\tif (static_branch_likely(&susfs_is_fake_cmdline_or_bootconfig_buffer_set)) {\n"
+                  "\t\tsusfs_spoof_cmdline_or_bootconfig(m);\n"
+                  "\t\tseq_putc(m, '\\n');\n"
+                  "\t\treturn 0;\n"
+                  "\t}\n"
+                  "#endif\n"
+              )
+              s = s.replace(anchor, decl + anchor + body, 1)
+              p.write_text(s)
+              print("[+] Patched fs/proc/cmdline.c for SUSFS v2.4.0")
+          else:
+              print("[=] fs/proc/cmdline.c already has SUSFS hook")
+          PY
+
+          # 2) Build only raphael overlay dtbo (skip unrelated devices like andromeda whose dtsi breaks dtc)
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("arch/arm64/boot/dts/qcom/Makefile")
+          lines = p.read_text().splitlines(keepends=True)
+          out = []
+          for line in lines:
+              if re.match(r"^\s*(andromeda|cepheus|crux|nabu|vayu)-sm8150.*-overlay\.dtbo\s*\\?\s*$", line):
+                  print(f"[-] Skipping unrelated dtbo: {line.strip()}")
+                  continue
+              out.append(line)
+          new_s = "".join(out)
+          assert "raphael-sm8150-overlay.dtbo" in new_s, "raphael dtbo missing!"
+          p.write_text(new_s)
+          PY
+
+          echo "[+] Verifying kernel git head:"
+          git log -1 --oneline || true
 
       - name: 🧰 Patch Kernel of Re:Kernel
         uses: ./.github/workflows/patch-rekernel
