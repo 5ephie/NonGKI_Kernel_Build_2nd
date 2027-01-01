@@ -10,7 +10,7 @@ env:
   DEVICE_CODENAME : "raphael"
 
   CUSTOM_CMDS : "CLANG_TRIPLE=aarch64-linux-gnu-"
-  EXTRA_CMDS : "LLVM=1 LLVM_IAS=1"
+  EXTRA_CMDS : "LLVM=1 LLVM_IAS=1 DTC_EXT=/usr/bin/dtc"
 
   KERNEL_SOURCE : "https://github.com/LineageOS/android_kernel_xiaomi_sm8150.git"
   KERNEL_BRANCH : "lineage-24.0"
@@ -169,6 +169,7 @@ jobs:
           p.write_text(new_s)
           PY
 
+          echo "[+] Verifying dtc:"; ls -la /usr/bin/dtc; /usr/bin/dtc --version || true
           echo "[+] Verifying kernel git head:"
           git log -1 --oneline || true
 
